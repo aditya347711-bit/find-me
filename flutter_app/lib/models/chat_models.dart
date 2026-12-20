@@ -1,0 +1,173 @@
+class GroupInfo {
+  const GroupInfo({
+    required this.id,
+    required this.code,
+    required this.title,
+    required this.meetingNote,
+    required this.pinLength,
+    required this.creatorName,
+    required this.creatorPhone,
+    required this.status,
+  });
+
+  final String id;
+  final String code;
+  final String title;
+  final String meetingNote;
+  final int pinLength;
+  final String creatorName;
+  final String creatorPhone;
+  final String status;
+
+  factory GroupInfo.fromJson(Map<String, dynamic> json) {
+    return GroupInfo(
+      id: json['id']?.toString() ?? '',
+      code: json['code']?.toString() ?? '',
+      title: json['title']?.toString() ?? 'Private Group',
+      meetingNote: json['meetingNote']?.toString() ?? '',
+      pinLength: (json['pinLength'] as num?)?.toInt() ?? 4,
+      creatorName: json['creatorName']?.toString() ?? '',
+      creatorPhone: json['creatorPhone']?.toString() ?? '',
+      status: json['status']?.toString() ?? 'active',
+    );
+  }
+}
+
+class MemberInfo {
+  const MemberInfo({
+    required this.id,
+    required this.groupId,
+    required this.name,
+    required this.phone,
+    required this.isCreator,
+    required this.online,
+  });
+
+  final String id;
+  final String groupId;
+  final String name;
+  final String phone;
+  final bool isCreator;
+  final bool online;
+
+  MemberInfo copyWith({bool? online}) {
+    return MemberInfo(
+      id: id,
+      groupId: groupId,
+      name: name,
+      phone: phone,
+      isCreator: isCreator,
+      online: online ?? this.online,
+    );
+  }
+
+  factory MemberInfo.fromJson(Map<String, dynamic> json) {
+    return MemberInfo(
+      id: json['id']?.toString() ?? '',
+      groupId: json['groupId']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      phone: json['phone']?.toString() ?? '',
+      isCreator: json['isCreator'] == true,
+      online: json['online'] == true,
+    );
+  }
+}
+
+class ChatMessage {
+  const ChatMessage({
+    required this.id,
+    required this.groupId,
+    required this.memberId,
+    required this.senderName,
+    required this.senderPhone,
+    required this.isSystem,
+    required this.content,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String groupId;
+  final String? memberId;
+  final String senderName;
+  final String senderPhone;
+  final bool isSystem;
+  final String content;
+  final int createdAt;
+
+  factory ChatMessage.fromJson(Map<String, dynamic> json) {
+    return ChatMessage(
+      id: json['id']?.toString() ?? '',
+      groupId: json['groupId']?.toString() ?? '',
+      memberId: json['memberId']?.toString(),
+      senderName: json['senderName']?.toString() ?? '',
+      senderPhone: json['senderPhone']?.toString() ?? '',
+      isSystem: json['isSystem'] == true,
+      content: json['content']?.toString() ?? '',
+      createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class ChatSession {
+  const ChatSession({
+    required this.token,
+    required this.group,
+    required this.member,
+    required this.members,
+    required this.messages,
+  });
+
+  final String token;
+  final GroupInfo group;
+  final MemberInfo member;
+  final List<MemberInfo> members;
+  final List<ChatMessage> messages;
+
+  factory ChatSession.fromJson(Map<String, dynamic> json, {String? fallbackToken}) {
+    final rawMembers = (json['members'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(MemberInfo.fromJson)
+        .toList();
+    final rawMessages = (json['messages'] as List<dynamic>? ?? const [])
+        .whereType<Map<String, dynamic>>()
+        .map(ChatMessage.fromJson)
+        .toList();
+
+    return ChatSession(
+      token: json['token']?.toString() ?? fallbackToken ?? '',
+      group: GroupInfo.fromJson(json['group'] as Map<String, dynamic>? ?? const {}),
+      member: MemberInfo.fromJson(json['member'] as Map<String, dynamic>? ?? const {}),
+      members: rawMembers,
+      messages: rawMessages,
+    );
+  }
+}
+
+class MemberDraftInput {
+  MemberDraftInput({this.name = '', this.phone = ''});
+
+  String name;
+  String phone;
+
+  Map<String, String> toJson() => {
+        'name': name.trim(),
+        'phone': phone.trim(),
+      };
+}
+
+class ApiException implements Exception {
+  const ApiException({
+    required this.message,
+    this.code = '',
+    this.suggestCreate = false,
+    this.statusCode = 400,
+  });
+
+  final String message;
+  final String code;
+  final bool suggestCreate;
+  final int statusCode;
+
+  @override
+  String toString() => message;
+}

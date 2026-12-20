@@ -132,6 +132,21 @@ Because `server.ts` serves both Next.js and Socket.IO on a single port (`PORT`, 
 │   │   ├── presence.ts                # Live Socket.IO room & active-user state
 │   │   └── routeAuth.ts               # API route auth guards
 │   └── types/findme.ts                # Shared TypeScript interfaces
+├── flutter_app/                       # Minimal Flutter mobile app (Create + Open Chat)
 └── tests/
     └── integration.test.ts            # End-to-end integration tests (Next.js + MongoDB + Socket.IO)
 ```
+
+---
+
+## Flutter Mobile App (`flutter_app/`)
+
+A clean, minimal Flutter app focused strictly on **Open Chat** and **Create** (plus viewing group contacts, calling, and creator delete) using the same backend APIs:
+
+```bash
+cd flutter_app
+flutter pub get
+flutter run --dart-define=API_BASE_URL=https://your-app.vercel.app
+```
+
+You can also change the backend Server URL directly inside the app via the top-right server icon (`http://10.0.2.2:3000` on Android emulator or your deployed Vercel HTTPS URL).
