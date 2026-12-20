@@ -68,7 +68,9 @@ class _ChatScreenState extends State<ChatScreen> {
     final socket = io.io(
       widget.api.baseUrl,
       io.OptionBuilder()
-          .setTransports(['websocket', 'polling'])
+          .setTransports(['polling', 'websocket'])
+          .setReconnectionDelay(500)
+          .setTimeout(3000)
           .setAuth({'token': widget.session.token})
           .enableForceNew()
           .build(),

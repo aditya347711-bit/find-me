@@ -12,6 +12,10 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
+  test('defaultBaseUrl points to live Vercel site unless overridden', () {
+    expect(FindMeApiService.defaultBaseUrl(), 'https://find-me-red.vercel.app');
+  });
+
   testWidgets('Open Chat shows No record found suggestion and switches to Create', (
     WidgetTester tester,
   ) async {

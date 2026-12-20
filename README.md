@@ -1,5 +1,7 @@
 # FIND ME — Crowd & Phone-Free Zone Group Reconnect
 
+**Live Deployment:** [https://find-me-red.vercel.app](https://find-me-red.vercel.app)
+
 **FIND ME** is a responsive Next.js (TypeScript/TSX) + MongoDB + Socket.IO web application built for crowded events, festivals, stations, and venues where phones aren't allowed.
 
 Anyone can save their group's names and phone numbers with a **4–6 digit numeric PIN** without creating an account. Later, anyone in the group can open **FIND ME** on any phone, enter their registered **Phone Number + PIN**, and automatically open their private group chat — see everyone's numbers, tap to call, see how many people are active right now, and message instantaneously. Only the group creator can delete the chat when everyone reconnects, moving the record into the **Super Admin Bin**.
@@ -146,7 +148,7 @@ A clean, minimal Flutter app focused strictly on **Open Chat** and **Create** (p
 ```bash
 cd flutter_app
 flutter pub get
-flutter run --dart-define=API_BASE_URL=https://your-app.vercel.app
+flutter run
 ```
 
-You can also change the backend Server URL directly inside the app via the top-right server icon (`http://10.0.2.2:3000` on Android emulator or your deployed Vercel HTTPS URL).
+By default the Flutter app connects directly to **`https://find-me-red.vercel.app`** (configurable via `--dart-define=API_BASE_URL=...` or the in-app server icon).

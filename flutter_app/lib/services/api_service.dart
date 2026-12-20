@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../models/chat_models.dart';
 
@@ -11,6 +10,7 @@ class FindMeApiService {
         _client = client ?? http.Client();
 
   static const String _envBaseUrl = String.fromEnvironment('API_BASE_URL');
+  static const String productionBaseUrl = 'https://find-me-red.vercel.app';
 
   String _baseUrl;
   final http.Client _client;
@@ -25,14 +25,7 @@ class FindMeApiService {
     if (_envBaseUrl.trim().isNotEmpty) {
       return _normalizeBaseUrl(_envBaseUrl);
     }
-    if (kIsWeb) {
-      return 'http://localhost:3000';
-    }
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      // Android emulator reaches host machine localhost via 10.0.2.2
-      return 'http://10.0.2.2:3000';
-    }
-    return 'http://localhost:3000';
+    return productionBaseUrl;
   }
 
   static String _normalizeBaseUrl(String raw) {
