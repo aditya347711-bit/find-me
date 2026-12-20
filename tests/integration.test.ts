@@ -1,0 +1,380 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { after, before, describe, it } from 'node:test';
+import next from 'next';
+import { io as ioClient, type Socket } from 'socket.io-client';
+import { Server as SocketIOServer } from 'socket.io';
+import {
+  ADMIN_COOKIE_NAME,
+  parseCookies,
+  verifyToken,
+  type AdminTokenPayload,
+  type MemberTokenPayload,
+} from '../src/lib/auth';
+import {
+  addMessageRecord,
+  ensureSeedSettings,
+  getGroupSessionData,
+  getSessionSecret,
+} from '../src/lib/models';
+import { connectDB, disconnectDB } from '../src/lib/mongodb';
+import {
+  addOnlineSocket,
+  broadcastPresence,
+  notifyAdminRefresh,
+  removeOnlineSocket,
+  setSocketIO,
+} from '../src/lib/presence';
+
+process.env.FINDME_EPHEMERAL_DB = '1';
+
+let baseUrl = '';
+let httpServer: http.Server;
+let ioServer: SocketIOServer;
+
+async function jsonRequest(path: string, init: RequestInit = {}) {
+  const res = await fetch(`${baseUrl}${path}`, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init.headers || {}),
+    },
+  });
+  const body = (await res.json()) as Record<string, any>;
+  return { res, body };
+}
+
+function connectSocket(auth: Record<string, string>): Promise<Socket> {
+  return new Promise((resolve, reject) => {
+    const socket = ioClient(baseUrl, {
+      path: '/socket.io',
+      auth,
+      reconnection: false,
+      transports: ['websocket'],
+    });
+    const timer = setTimeout(() => {
+      socket.disconnect();
+      reject(new Error('Socket connection timed out'));
+    }, 8000);
+    socket.on('connect', () => {
+      clearTimeout(timer);
+      resolve(socket);
+    });
+    socket.on('connect_error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+}
+
+describe('FIND ME End-to-End Integration (Next.js + MongoDB + Socket.IO)', () => {
+  before(async () => {
+    await connectDB();
+    await ensureSeedSettings();
+    const sessionSecret = await getSessionSecret();
+
+    const nextApp = next({ dev: false, hostname: '127.0.0.1', port: 0 });
+    const handle = nextApp.getRequestHandler();
+    await nextApp.prepare();
+
+    httpServer = http.createServer((req, res) => {
+      void handle(req, res);
+    });
+
+    ioServer = new SocketIOServer(httpServer, {
+      path: '/socket.io',
+      pingInterval: 15000,
+      pingTimeout: 10000,
+    });
+    setSocketIO(ioServer);
+
+    ioServer.use(async (socket, nextMiddleware) => {
+      const auth = (socket.handshake.auth || {}) as { token?: string; role?: string };
+      if (auth.role === 'admin') {
+        const cookies = parseCookies(socket.handshake.headers.cookie);
+        const token = cookies[ADMIN_COOKIE_NAME] || auth.token;
+        const adminPayload = verifyToken<AdminTokenPayload>(token, sessionSecret);
+        if (!adminPayload || adminPayload.role !== 'admin') {
+          return nextMiddleware(new Error('Unauthorized admin'));
+        }
+        socket.data.role = 'admin';
+        return nextMiddleware();
+      }
+
+      const payload = verifyToken<MemberTokenPayload>(auth.token, sessionSecret);
+      if (!payload || payload.role !== 'member') {
+        return nextMiddleware(new Error('Invalid token'));
+      }
+      const sessionData = await getGroupSessionData(payload.groupId, payload.memberId);
+      if (!sessionData) {
+        socket.data.deletedGroupId = payload.groupId;
+        return nextMiddleware();
+      }
+      socket.data.role = 'member';
+      socket.data.sessionData = sessionData;
+      return nextMiddleware();
+    });
+
+    ioServer.on('connection', (socket) => {
+      if (socket.data.deletedGroupId) {
+        socket.emit('chat:deleted', { groupId: socket.data.deletedGroupId, message: 'Deleted' });
+        socket.disconnect(true);
+        return;
+      }
+      if (socket.data.role === 'admin') {
+        void socket.join('admin');
+        socket.emit('admin:connected', { ok: true });
+        return;
+      }
+
+      const { group, member } = socket.data.sessionData;
+      const room = `group:${group.id}`;
+      void socket.join(room);
+      addOnlineSocket(group.id, member.id, socket.id);
+      broadcastPresence(group.id);
+      notifyAdminRefresh();
+
+      socket.on('message:send', async (data: { content?: string }, ack?: (r: any) => void) => {
+        const result = await addMessageRecord({
+          groupId: group.id,
+          memberId: member.id,
+          senderName: member.name,
+          senderPhone: member.phone,
+          content: data?.content || '',
+        });
+        if (!result.ok) {
+          ack?.({ ok: false, error: result.message });
+          return;
+        }
+        ioServer.to(room).emit('message:new', result.message);
+        ack?.({ ok: true, message: result.message });
+      });
+
+      socket.on('disconnect', () => {
+        removeOnlineSocket(group.id, member.id, socket.id);
+        broadcastPresence(group.id);
+      });
+    });
+
+    await new Promise<void>((resolve) => {
+      httpServer.listen(0, '127.0.0.1', () => resolve());
+    });
+    const addr = httpServer.address();
+    assert.ok(addr && typeof addr === 'object');
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+  });
+
+  after(async () => {
+    ioServer?.close();
+    if (httpServer?.listening) {
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    }
+    await disconnectDB();
+  });
+
+  it('validates PIN length (4-6 numeric digits) and creates a 4-person group', async () => {
+    const shortPin = await jsonRequest('/api/groups', {
+      method: 'POST',
+      body: JSON.stringify({
+        creatorName: 'Rahul',
+        creatorPhone: '9876543210',
+        pin: '123',
+        members: [],
+      }),
+    });
+    assert.equal(shortPin.res.status, 400);
+
+    const alphaPin = await jsonRequest('/api/groups', {
+      method: 'POST',
+      body: JSON.stringify({
+        creatorName: 'Rahul',
+        creatorPhone: '9876543210',
+        pin: '12ab',
+        members: [],
+      }),
+    });
+    assert.equal(alphaPin.res.status, 400);
+
+    const created = await jsonRequest('/api/groups', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Kumbh Family Group',
+        meetingNote: 'Gate 4 Clock Tower',
+        creatorName: 'Rahul',
+        creatorPhone: '9876543210',
+        pin: '4589',
+        members: [
+          { name: 'Priya', phone: '9876500001' },
+          { name: 'Amit', phone: '+91 98765 00002' },
+          { name: 'Neha', phone: '09876500003' },
+        ],
+      }),
+    });
+    assert.equal(created.res.status, 201);
+    assert.equal(created.body.ok, true);
+    assert.equal(created.body.members.length, 4);
+    assert.equal(created.body.member.isCreator, true);
+  });
+
+  it('allows all 4 members to log in, tracks live Socket.IO active count, delivers instant messages, enforces creator-only delete, moves to Admin Bin, and returns No record found afterward', async () => {
+    // 1. All non-creator members log in with Phone + PIN (testing normalized +91/0/plain)
+    const loginPriya = await jsonRequest('/api/groups/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '+91 9876500001', pin: '4589' }),
+    });
+    assert.equal(loginPriya.res.status, 200);
+    assert.equal(loginPriya.body.member.name, 'Priya');
+    assert.equal(loginPriya.body.member.isCreator, false);
+
+    const loginAmit = await jsonRequest('/api/groups/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '9876500002', pin: '4589' }),
+    });
+    assert.equal(loginAmit.res.status, 200);
+
+    const loginRahul = await jsonRequest('/api/groups/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '9876543210', pin: '4589' }),
+    });
+    assert.equal(loginRahul.res.status, 200);
+    assert.equal(loginRahul.body.member.isCreator, true);
+
+    // 2. Wrong PIN yields 401 INVALID_PIN
+    const wrongPin = await jsonRequest('/api/groups/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '9876500003', pin: '9999' }),
+    });
+    assert.equal(wrongPin.res.status, 401);
+    assert.equal(wrongPin.body.code, 'INVALID_PIN');
+
+    // 3. Connect Socket.IO for Priya & Rahul and verify live presence & instant message delivery
+    const sockPriya = await connectSocket({ token: loginPriya.body.token });
+    const priyaPresencePromise = new Promise<number>((resolve) => {
+      sockPriya.on('presence:update', (data: { onlineCount: number }) => {
+        if (data.onlineCount === 2) resolve(data.onlineCount);
+      });
+    });
+
+    const sockRahul = await connectSocket({ token: loginRahul.body.token });
+    const onlineCount = await priyaPresencePromise;
+    assert.equal(onlineCount, 2);
+
+    const msgPromise = new Promise<any>((resolve) => {
+      sockPriya.on('message:new', (msg) => {
+        if (!msg.isSystem && msg.content === 'Meet near Gate 4!') resolve(msg);
+      });
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      sockRahul.emit('message:send', { content: 'Meet near Gate 4!' }, (ack: any) => {
+        if (ack?.ok) resolve();
+        else reject(new Error(ack?.error || 'Ack failed'));
+      });
+    });
+
+    const received = await msgPromise;
+    assert.equal(received.senderName, 'Rahul');
+
+    // 4. Non-creator Priya cannot delete the chat
+    const priyaDelete = await jsonRequest('/api/groups/current', {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${loginPriya.body.token}` },
+    });
+    assert.equal(priyaDelete.res.status, 403);
+
+    // 5. Creator Rahul deletes chat -> Socket.IO notifies Priya immediately!
+    const deletedEventPromise = new Promise<any>((resolve) => {
+      sockPriya.on('chat:deleted', (data) => resolve(data));
+    });
+
+    const rahulDelete = await jsonRequest('/api/groups/current', {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${loginRahul.body.token}` },
+    });
+    assert.equal(rahulDelete.res.status, 200);
+    const deletedPayload = await deletedEventPromise;
+    assert.equal(deletedPayload.reason, 'deleted_by_creator');
+
+    sockPriya.disconnect();
+    sockRahul.disconnect();
+
+    // 6. After deletion, trying to log in with that number returns NO_RECORD_FOUND + suggestCreate
+    const postDeleteLogin = await jsonRequest('/api/groups/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '9876543210', pin: '4589' }),
+    });
+    assert.equal(postDeleteLogin.res.status, 404);
+    assert.equal(postDeleteLogin.body.code, 'NO_RECORD_FOUND');
+    assert.equal(postDeleteLogin.body.suggestCreate, true);
+
+    // 7. Super Admin logs in and verifies deleted chat is in the Bin
+    const adminLogin = await jsonRequest('/api/admin/login', {
+      method: 'POST',
+      body: JSON.stringify({
+        username: process.env.ADMIN_USERNAME || 'admin',
+        password: process.env.ADMIN_PASSWORD || 'FindMe@2026',
+      }),
+    });
+    assert.equal(adminLogin.res.status, 200);
+    const setCookie = adminLogin.res.headers.get('set-cookie') || '';
+    const cookieHeader = setCookie.split(';')[0];
+
+    const dash = await jsonRequest('/api/admin/dashboard', {
+      headers: { Cookie: cookieHeader },
+    });
+    assert.equal(dash.res.status, 200);
+    assert.equal(dash.body.stats.activeGroups, 0);
+    assert.equal(dash.body.stats.deletedGroups, 1);
+    assert.equal(dash.body.binGroups.length, 1);
+    assert.equal(dash.body.binGroups[0].deletedBy, 'creator');
+    assert.equal(dash.body.binGroups[0].title, 'Kumbh Family Group');
+
+    // 8. Admin restores, then purges
+    const gid = dash.body.binGroups[0].id;
+    const restored = await jsonRequest(`/api/admin/groups/${gid}/restore`, {
+      method: 'POST',
+      headers: { Cookie: cookieHeader },
+    });
+    assert.equal(restored.res.status, 200);
+
+    const loginAfterRestore = await jsonRequest('/api/groups/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '9876500001', pin: '4589' }),
+    });
+    assert.equal(loginAfterRestore.res.status, 200);
+
+    // 9. Verify Vercel serverless REST fallback endpoints (POST/GET messages & heartbeat)
+    const restHeartbeat = await jsonRequest('/api/groups/heartbeat', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${loginAfterRestore.body.token}` },
+    });
+    assert.equal(restHeartbeat.res.status, 200);
+
+    const restSend = await jsonRequest('/api/groups/messages', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${loginAfterRestore.body.token}` },
+      body: JSON.stringify({ content: 'Serverless fallback message!' }),
+    });
+    assert.equal(restSend.res.status, 201);
+    assert.equal(restSend.body.message.content, 'Serverless fallback message!');
+
+    const restPoll = await jsonRequest(
+      `/api/groups/messages?after=${restSend.body.message.createdAt - 1}`,
+      {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${loginAfterRestore.body.token}` },
+      }
+    );
+    assert.equal(restPoll.res.status, 200);
+    assert.equal(
+      restPoll.body.messages.some((m: any) => m.content === 'Serverless fallback message!'),
+      true
+    );
+
+    const purged = await jsonRequest(`/api/admin/groups/${gid}/purge`, {
+      method: 'DELETE',
+      headers: { Cookie: cookieHeader },
+    });
+    assert.equal(purged.res.status, 200);
+  });
+});
