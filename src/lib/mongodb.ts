@@ -35,7 +35,13 @@ function loadLocalEnvFiles(): void {
   if (state.envLoaded) return;
   state.envLoaded = true;
 
-  if (process.env.VERCEL === '1') return;
+  if (
+    process.env.VERCEL === '1' ||
+    process.env.NODE_ENV === 'test' ||
+    process.env.FINDME_EPHEMERAL_DB === '1'
+  ) {
+    return;
+  }
 
   for (const fileName of ['.env.local', '.env']) {
     const fullPath = path.join(/*turbopackIgnore: true*/ process.cwd(), fileName);
@@ -62,7 +68,9 @@ export async function connectDB(): Promise<typeof mongoose> {
   }
 
   state.connPromise = (async () => {
-    let uri = process.env.MONGODB_URI?.trim();
+    const forceEphemeral =
+      process.env.NODE_ENV === 'test' || process.env.FINDME_EPHEMERAL_DB === '1';
+    let uri = forceEphemeral ? undefined : process.env.MONGODB_URI?.trim();
 
     if (!uri) {
       if (process.env.VERCEL === '1') {
@@ -102,9 +110,18 @@ export async function connectDB(): Promise<typeof mongoose> {
     }
 
     state.uri = uri;
+    let hasExplicitDb = false;
+    try {
+      const parsed = new URL(uri);
+      hasExplicitDb = parsed.pathname.length > 1;
+    } catch {
+      hasExplicitDb = false;
+    }
+
     await mongoose.connect(uri, {
+      ...(hasExplicitDb ? {} : { dbName: 'findme' }),
       bufferCommands: false,
-      serverSelectionTimeoutMS: 5000,
+      serverSelectionTimeoutMS: 8000,
       maxPoolSize: 10,
     });
     return mongoose;

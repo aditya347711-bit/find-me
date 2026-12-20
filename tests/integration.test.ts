@@ -27,6 +27,7 @@ import {
 } from '../src/lib/presence';
 
 process.env.FINDME_EPHEMERAL_DB = '1';
+process.env.SESSION_SECRET = 'findme-integration-test-secret-0123456789abcdef';
 
 let baseUrl = '';
 let httpServer: http.Server;
@@ -71,11 +72,11 @@ describe('FIND ME End-to-End Integration (Next.js + MongoDB + Socket.IO)', () =>
   before(async () => {
     await connectDB();
     await ensureSeedSettings();
-    const sessionSecret = await getSessionSecret();
 
     const nextApp = next({ dev: false, hostname: '127.0.0.1', port: 0 });
     const handle = nextApp.getRequestHandler();
     await nextApp.prepare();
+    const sessionSecret = await getSessionSecret();
 
     httpServer = http.createServer((req, res) => {
       void handle(req, res);

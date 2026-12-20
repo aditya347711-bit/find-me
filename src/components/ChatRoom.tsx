@@ -780,6 +780,30 @@ export default function ChatRoom({ session, onExit, onCreateNewAfterDelete }: Ch
             <span className="truncate font-medium">Meetup: {session.group.meetingNote}</span>
           </div>
         )}
+
+        {/* Mobile Quick Contacts & One-Tap Call Bar */}
+        <div className="lg:hidden mt-2 flex items-center gap-1.5 overflow-x-auto thin-scroll pb-0.5">
+          {members.map((m) => (
+            <a
+              key={m.id}
+              href={sanitizeTelHref(m.phone)}
+              title={`Call ${m.name} (${m.phone})`}
+              className={`shrink-0 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                m.online
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : 'border-slate-200 bg-slate-50 text-slate-700'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  m.online ? 'bg-emerald-500' : 'bg-slate-400'
+                }`}
+              />
+              <span className="max-w-[96px] truncate">{m.name}</span>
+              <Phone className="h-3 w-3 text-teal-600 shrink-0" />
+            </a>
+          ))}
+        </div>
       </header>
 
       {/* Main Split Workspace */}

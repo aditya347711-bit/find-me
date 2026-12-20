@@ -31,11 +31,12 @@ const port = Number(process.env.PORT) || 3000;
 async function startServer() {
   await connectDB();
   await ensureSeedSettings();
-  const sessionSecret = await getSessionSecret();
 
   const nextApp = next({ dev, hostname, port });
   const handle = nextApp.getRequestHandler();
   await nextApp.prepare();
+
+  const sessionSecret = await getSessionSecret();
 
   const httpServer = http.createServer((req, res) => {
     void handle(req, res);
